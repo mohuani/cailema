@@ -2,8 +2,13 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/md5"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/gogf/gf/v2/errors/gerror"
@@ -116,24 +121,59 @@ func (s *Service) GetProfile(ctx context.Context, userId int64) (*entity.User, e
 	return user, nil
 }
 
-func (s *Service) GenerateToken(ctx context.Context, userId int64) (string, error) {
-	token := fmt.Sprintf("%x", md5.Sum([]byte(fmt.Sprintf("%d:%d", userId, time.Now().UnixNano()))))
-	_, err := g.Redis().Do(ctx, "SET", "token:"+token, userId, "EX", 7*24*3600)
-	if err != nil {
+const tokenTTL = 7 * 24 * time.Hour
+
+type jwtClaims struct {
+	Uid int64 `json:"uid"`
+	Exp int64 `json:"exp"`
+}
+
+func jwtSecret(ctx context.Context) []byte {
+	return []byte(g.Cfg().MustGet(ctx, "server.jwtSecret", "cailema-default-secret").String())
+}
+
+func signJWT(ctx context.Context, uid int64) (string, error) {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","typ":"JWT"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(
+		`{"uid":%d,"exp":%d}`, uid, time.Now().Add(tokenTTL).Unix(),
+	)))
+	content := header + "." + payload
+	mac := hmac.New(sha256.New, jwtSecret(ctx))
+	if _, err := mac.Write([]byte(content)); err != nil {
 		return "", err
 	}
-	return token, nil
+	return content + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+}
+
+func (s *Service) GenerateToken(ctx context.Context, userId int64) (string, error) {
+	return signJWT(ctx, userId)
 }
 
 func (s *Service) GetUserIdByToken(ctx context.Context, token string) (int64, error) {
-	v, err := g.Redis().Do(ctx, "GET", "token:"+token)
-	if err != nil {
-		return 0, err
-	}
-	if v.IsNil() || v.IsEmpty() {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
 		return 0, gerror.New("登录已过期")
 	}
-	return v.Int64(), nil
+	mac := hmac.New(sha256.New, jwtSecret(ctx))
+	if _, err := mac.Write([]byte(parts[0] + "." + parts[1])); err != nil {
+		return 0, gerror.New("登录已过期")
+	}
+	expected := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(expected), []byte(parts[2])) {
+		return 0, gerror.New("登录已过期")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return 0, gerror.New("登录已过期")
+	}
+	var claims jwtClaims
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return 0, gerror.New("登录已过期")
+	}
+	if claims.Uid <= 0 || time.Now().Unix() > claims.Exp {
+		return 0, gerror.New("登录已过期")
+	}
+	return claims.Uid, nil
 }
 
 func hashPassword(password string) string {

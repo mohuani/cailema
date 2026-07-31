@@ -8,17 +8,16 @@
 | 前端框架 | Next.js (App Router) | 16.2 |
 | 样式方案 | Tailwind CSS | v4 |
 | 数据库 | PostgreSQL | 17.x |
-| 缓存 | Redis | 6+ |
 | 语言 | Go / TypeScript | 1.24 / 5.x |
 
 ## 项目结构
 
 ```
 cailema/
-├── main.go                  # 入口，引入 pgsql + redis 驱动
+├── main.go                  # 入口，引入 pgsql 驱动
 ├── go.mod
 ├── manifest/
-│   ├── config/config.yaml   # 服务配置（端口、数据库、Redis）
+│   ├── config/config.yaml   # 服务配置（端口、数据库、JWT 密钥）
 │   └── sql/create.sql       # 建表脚本
 ├── api/                     # API 定义层（请求/响应结构体）
 │   ├── auth/v1/             # register, login, profile
@@ -68,7 +67,7 @@ cailema/
 
 ### 认证方案
 
-简单 Token 机制：登录/注册成功后生成 32 位随机 hex token，存入 Redis（key: `token:{value}`，value: userId，TTL 7 天）。请求通过 Authorization Header 或 token 参数携带。
+JWT (HS256)：登录/注册成功后签发 token，载荷包含 uid 和 7 天有效期（exp），使用配置中的 `server.jwtSecret` 做 HMAC-SHA256 签名。无状态，无需服务端存储。请求通过 Authorization Header 或 token 参数携带。
 
 密码存储: MD5("cailema:" + password)，生产环境建议升级为 bcrypt。
 
@@ -119,27 +118,23 @@ Tailwind CSS v4，通过 @theme inline 注册自定义色板。全局 CSS 定义
 ```yaml
 server:
   address: ":8000"
+  jwtSecret: "替换为随机长字符串"   # JWT 签名密钥
 
 database:
   default:
     link: "pgsql:{user}:{password}@tcp(127.0.0.1:5432)/cailema"
-
-redis:
-  default:
-    address: "127.0.0.1:6379"
-    db: 0
 ```
 
 ### 启动步骤
 
 1. 确保 PostgreSQL 运行，执行 `manifest/sql/create.sql` 建表
-2. 确保 Redis 运行
-3. 后端: `go run main.go`（监听 :8000）
-4. 前端: `cd web && npm run dev`（监听 :3000）
+2. 后端: `go run main.go`（监听 :8000）
+3. 前端: `cd web && npm run dev`（监听 :3000）
 
 ## 已知限制与后续规划
 
 - 密码哈希使用 MD5，需升级为 bcrypt
+- JWT 无状态，token 到期前无法主动注销/踢人（如需可引入黑名单或 session 表）
 - 无文件上传（头像、图片）
 - 无搜索功能
 - 无移动端适配

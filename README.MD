@@ -6,7 +6,7 @@
 
 ## 技术栈
 
-- 后端: GoFrame v2 + PostgreSQL + Redis
+- 后端: GoFrame v2 + PostgreSQL
 - 前端: Next.js 16 + Tailwind CSS 4
 - 设计: Neo-Brutalism
 
@@ -17,7 +17,7 @@
 psql -U postgres -c "CREATE DATABASE cailema"
 psql -U postgres -d cailema -f manifest/sql/create.sql
 
-# 2. 启动后端 (需要 Redis 运行中)
+# 2. 启动后端
 go run main.go
 
 # 3. 启动前端
